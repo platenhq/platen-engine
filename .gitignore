@@ -18,6 +18,5 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
-agents.md
 # Local package tarballs
 *.tgz
