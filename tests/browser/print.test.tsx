@@ -3,6 +3,7 @@ import { createRoot, Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commands } from 'vitest/browser';
 import { PagedDocument, PagedDocumentProps } from '../../src/components/PagedDocument';
+import { PAGE_BREAK_ATTRIBUTE } from '../../src/core/PageBreaks';
 import { PageFlowOptions, pageForOffset, resolvePageGeometry } from '../../src/core/PageFlow';
 
 declare module 'vitest/browser' {
@@ -37,7 +38,8 @@ let root: Root | null = null;
 function render(
   content: React.ReactNode,
   props: Partial<PagedDocumentProps> = {},
-  wrap: (doc: React.ReactElement) => React.ReactElement = (doc) => doc
+  wrap: (doc: React.ReactElement) => React.ReactElement = (doc) => doc,
+  editable = true
 ): void {
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -53,7 +55,7 @@ function render(
         {...props}
       >
         <div
-          contentEditable
+          contentEditable={editable}
           suppressContentEditableWarning
           style={{ font: '16px/24px Arial, sans-serif' }}
         >
@@ -183,5 +185,97 @@ describe('PagedDocument printing', () => {
     render(<p style={{ margin: 0 }}>{numberedWords(0, 40)}</p>);
     await settle();
     expect((await commands.printToPdf()).pages).toHaveLength(1);
+  });
+
+  /** Sections of numbered words, each ended by as many page breaks as given. */
+  function sections(...breaks: number[]): React.ReactNode {
+    let from = 0;
+    return breaks.map((count, section) => {
+      const text = numberedWords(from, 300);
+      from += 300;
+      return (
+        <React.Fragment key={section}>
+          <p style={{ margin: '0 0 8px' }}>{text}</p>
+          {Array.from({ length: count }, (_, index) => (
+            <div key={index} {...{ [PAGE_BREAK_ATTRIBUTE]: '' }}>
+              <div className="label" style={{ display: 'flex', width: '100%', margin: '16px 0' }}>
+                PAGE BREAK
+              </div>
+            </div>
+          ))}
+        </React.Fragment>
+      );
+    });
+  }
+
+  /** Screen pages by number, with undefined words for pages holding none. */
+  const screenPagesOf = (sheets: number, options?: PageFlowOptions, scale?: number) => {
+    const pages = screenPages(options, scale);
+    return Array.from({ length: sheets }, (_, i) => pages[i] ?? [undefined, undefined]);
+  };
+
+  it('prints forced page breaks as on screen, blank pages included', async () => {
+    render(sections(1, 2, 0, 1));
+    const sheets = await settle();
+    const pdf = await commands.printToPdf();
+
+    expect(sheets).toBe(6);
+    expect(pdf.pages).toHaveLength(sheets);
+    expect(printedPages(pdf.pages)).toEqual(screenPagesOf(sheets));
+    expect(pdf.pages[2]).toContain('PAGE BREAK');
+  });
+
+  it('prints forced page breaks on A4 with custom margins, whatever the zoom', async () => {
+    const options: PageFlowOptions = {
+      pageSize: 'a4',
+      margins: { top: 48, bottom: 72, left: 144, right: 72 },
+      deskGutter: 36,
+    };
+    render(sections(1, 1, 2, 0), { ...options, zoom: 0.5 });
+    const sheets = await settle();
+    const pdf = await commands.printToPdf();
+
+    expect(pdf.pages).toHaveLength(sheets);
+    expect(printedPages(pdf.pages)).toEqual(screenPagesOf(sheets, options, 0.5));
+  });
+
+  it('prints a read-only document as on screen, ignoring a break in a table cell', async () => {
+    render(
+      <>
+        <table style={{ width: '100%' }}>
+          <tbody>
+            <tr>
+              <td>
+                <div {...{ [PAGE_BREAK_ATTRIBUTE]: '' }}>NESTED BREAK</div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        {sections(1, 0)}
+      </>,
+      {},
+      undefined,
+      false
+    );
+    const sheets = await settle();
+    const pdf = await commands.printToPdf();
+
+    expect(sheets).toBe(2);
+    expect(pdf.pages).toHaveLength(sheets);
+    expect(printedPages(pdf.pages)).toEqual(screenPagesOf(sheets));
+  });
+
+  it('keeps the layout when the host hides page break labels in print', async () => {
+    render(
+      <>
+        <style>{'@media print{.label{visibility:hidden}}'}</style>
+        {sections(1, 2, 0)}
+      </>
+    );
+    const sheets = await settle();
+    const pdf = await commands.printToPdf();
+
+    expect(printedPages(pdf.pages)).toEqual(screenPagesOf(sheets));
+    expect(pdf.pages.join(' ')).not.toContain('PAGE BREAK');
   });
 });
