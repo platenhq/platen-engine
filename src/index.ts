@@ -5,6 +5,9 @@ export * from './core/Geometry';
 // Page Flow Geometry & Page Counting
 export * from './core/PageFlow';
 
+// Forced Page Breaks
+export * from './core/PageBreaks';
+
 // Print Stylesheet
 export * from './core/PrintStyles';
 

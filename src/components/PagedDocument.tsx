@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useId, useMemo, useRef } from 'react';
+import { buildPageBreakStyles, PAGE_FLOW_ATTRIBUTE } from '../core/PageBreaks';
 import { getDocumentHeight, PageFlowOptions } from '../core/PageFlow';
 import { buildPrintStyles } from '../core/PrintStyles';
 import { usePageFlow } from '../hooks/usePageFlow';
@@ -52,7 +53,8 @@ export const PagedDocument: React.FC<PagedDocumentProps> = ({
   printIsolated = true,
 }) => {
   const flowRef = useRef<HTMLDivElement | null>(null);
-  const { pageCount, segments, geometry } = usePageFlow({
+  const flowId = useId();
+  const { pageCount, segments, pageBreakHeights, pageBreakDepth, geometry } = usePageFlow({
     flowRef,
     pageSize,
     margins,
@@ -72,6 +74,10 @@ export const PagedDocument: React.FC<PagedDocumentProps> = ({
   const printStyles = useMemo(
     () => buildPrintStyles(geometry, { isolate: printIsolated }),
     [geometry, printIsolated]
+  );
+  const pageBreakStyles = useMemo(
+    () => buildPageBreakStyles(pageBreakHeights, flowId, pageBreakDepth),
+    [pageBreakHeights, flowId, pageBreakDepth]
   );
   const documentHeight = getDocumentHeight(pageCount, geometry);
   const scale = zoom > 0 ? zoom : 1;
@@ -137,8 +143,13 @@ export const PagedDocument: React.FC<PagedDocumentProps> = ({
               spacer. A 1px inline box gives it one. */}
           <style>{EMPTY_LINE_RULE}</style>
           <style>{printStyles}</style>
+          {pageBreakStyles && <style>{pageBreakStyles}</style>}
           <PageBreakRail segments={segments} />
-          <div ref={flowRef} className="PagedDocumentContent">
+          <div
+            ref={flowRef}
+            className="PagedDocumentContent"
+            {...{ [PAGE_FLOW_ATTRIBUTE]: flowId }}
+          >
             {children}
           </div>
         </div>

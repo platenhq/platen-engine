@@ -117,6 +117,38 @@ export function WordProcessor() {
 - `PagedDocument` exposes `--platen-usable-width` and `--platen-usable-height`. Use them to
   cap media: `img { max-height: var(--platen-usable-height); }`.
 
+### Page breaks
+
+Mark an element to end its page: the rest of the page stays empty and the next text starts at the
+top of the next one. Several in a row leave blank pages, and one at the end of the document adds an
+empty page.
+
+```tsx
+import { PAGE_BREAK_ATTRIBUTE } from '@platen/engine';
+
+// Rendered by your editor, as a direct child of the editable element
+<div {...{ [PAGE_BREAK_ATTRIBUTE]: '' }} contentEditable={false}>
+  <div style={{ display: 'flex', width: '100%', boxSizing: 'border-box' }}>Page break</div>
+</div>;
+```
+
+- The host renders the attribute; the engine never writes to the editor's DOM. It sizes the element
+  from its own stylesheet, so do not set the element's `min-height`, and keep backgrounds and
+  borders on a label inside it.
+- The marked element must be a plain block and a direct child of the editable element. Any other is
+  ignored, with a warning in development.
+- In a read-only editor, the element that carries `contenteditable="false"` counts as the editable
+  element. If yours drops the attribute, set `contentSelector`, or its page breaks are ignored.
+- A flex or `flow-root` label inside it needs `width: 100%; box-sizing: border-box`, like any
+  unbreakable block.
+- The break's top margin counts towards the page it ends. Its bottom margin and the next block's top
+  margin fall in the skipped space, so text starts exactly at the top of the page.
+- When a page is already full, the label moves to the next page with the text below it, and no blank
+  page is added.
+- To leave the label out of print, use `visibility: hidden`. With `display: none` the printed text
+  can move away from where it is on screen.
+- Requires `:nth-child(n of selector)`: Chrome and Edge 111, Firefox 113, Safari 9.
+
 ### Printing and PDF
 
 `PagedDocument` ships its own print styles, and paper reproduces the screen: each sheet
@@ -139,7 +171,9 @@ print dialog's "Save as PDF" for a PDF.
 
 `usePageFlow`, `PageBreakRail` and `PagedSheet` are exported for custom layouts, along with
 the pure helpers `resolvePageGeometry`, `computePageCount`, `getSpacerSegments`,
-`getSheetOffsets`, `getDocumentHeight` and `pageForOffset`.
+`getSheetOffsets`, `getDocumentHeight`, `pageForOffset`, `getPageBreakHeights` and
+`buildPageBreakStyles`. A custom layout that supports page breaks renders those styles and puts
+`PAGE_FLOW_ATTRIBUTE`, with the same id, on the element given as `flowRef`.
 
 ---
 

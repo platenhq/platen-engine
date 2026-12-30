@@ -74,6 +74,15 @@ describe('PageFlow', () => {
     ]);
   });
 
+  it('closes a dead zone an oversized block starts inside, moving the block below it', () => {
+    const spans = [{ top: 914, bottom: 2914 }];
+    expect(getSpacerSegments(4, letter, spans)).toEqual([
+      { top: 864, height: 212, gutter: 20 },
+      { top: 3076, height: 152, gutter: 0 },
+      { top: 4092, height: 96, gutter: 0 },
+    ]);
+  });
+
   it('keeps the dead zone a block starts directly below', () => {
     const spans = [{ top: 1076, bottom: 1500 }];
     expect(getSpacerSegments(2, letter, spans)).toEqual([

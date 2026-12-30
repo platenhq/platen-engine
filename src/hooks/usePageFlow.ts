@@ -1,4 +1,5 @@
 import { RefObject, useEffect, useMemo, useState } from 'react';
+import { getPageBreakHeights, PAGE_BREAK_ATTRIBUTE } from '../core/PageBreaks';
 import {
   computePageCount,
   FlowSpan,
@@ -26,15 +27,30 @@ export interface PageFlowState {
   pageCount: number;
   /** Spacers to hand to `PageBreakRail`. */
   segments: SpacerSegment[];
+  /** Minimum height of each forced page break, to hand to `buildPageBreakStyles`. */
+  pageBreakHeights: number[];
+  /** Number of elements between `flowRef` and the page breaks. */
+  pageBreakDepth: number;
   geometry: PageGeometry;
 }
 
 interface FlowLayout {
   pageCount: number;
   segments: SpacerSegment[];
+  pageBreakHeights: number[];
+  pageBreakDepth: number;
 }
 
-const SINGLE_PAGE: FlowLayout = { pageCount: 1, segments: [] };
+const SINGLE_PAGE: FlowLayout = {
+  pageCount: 1,
+  segments: [],
+  pageBreakHeights: [],
+  pageBreakDepth: 0,
+};
+
+function sameValues(a: number[], b: number[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
 
 // Boxes whose lines and child blocks share the flow's formatting context.
 const BREAKABLE_DISPLAYS = new Set(['block', 'list-item', 'inline', 'contents']);
@@ -87,6 +103,96 @@ function findOversizedSpans(
   visit(content);
 
   return spans;
+}
+
+/**
+ * The element whose children are the top-level blocks. A read-only editor does not match the
+ * default selector, but its root still carries `contenteditable`, so the outermost element
+ * marked that way around a break is used. Without one, top-level breaks cannot be told from
+ * nested ones, and sizing a nested break may never settle.
+ */
+function findBreakContent(
+  flow: HTMLElement,
+  contentSelector: string,
+  marked: Element[]
+): Element | null {
+  const content = flow.querySelector(contentSelector);
+  if (content) return content;
+  for (const element of marked) {
+    let outermost: Element | null = null;
+    for (let el = element.parentElement; el && el !== flow; el = el.parentElement) {
+      if (el.hasAttribute('contenteditable')) outermost = el;
+    }
+    if (outermost) return outermost;
+  }
+  return null;
+}
+
+/** The forced page breaks among the top-level blocks. Nested ones are left out. */
+function findPageBreaks(flow: HTMLElement, contentSelector: string): HTMLElement[] {
+  const marked = Array.from(flow.querySelectorAll<HTMLElement>(`[${PAGE_BREAK_ATTRIBUTE}]`));
+  if (marked.length === 0) return marked;
+  const content = findBreakContent(flow, contentSelector, marked);
+  return marked.filter((element) => element.parentElement === content);
+}
+
+/** Whether a break can fill its page. Any other box would be moved to the next page whole. */
+function isPlainBlock(element: Element): boolean {
+  const style = getComputedStyle(element);
+  return (
+    style.display === 'block' &&
+    style.overflowX === 'visible' &&
+    style.overflowY === 'visible' &&
+    style.float === 'none' &&
+    style.position !== 'absolute' &&
+    style.position !== 'fixed'
+  );
+}
+
+function measurePageBreaks(
+  flow: HTMLElement,
+  contentSelector: string,
+  geometry: PageGeometry
+): Pick<FlowLayout, 'pageBreakHeights' | 'pageBreakDepth'> {
+  const breaks = findPageBreaks(flow, contentSelector);
+  if (breaks.length === 0) return { pageBreakHeights: [], pageBreakDepth: 0 };
+
+  const flowRect = flow.getBoundingClientRect();
+  const scale = flow.offsetHeight > 0 ? flowRect.height / flow.offsetHeight || 1 : 1;
+  const usable = breaks.filter(isPlainBlock);
+  const heights = getPageBreakHeights(
+    usable.map((el) => (el.getBoundingClientRect().top - flowRect.top) / scale),
+    geometry
+  );
+
+  let pageBreakDepth = 0;
+  for (let el = breaks[0].parentElement; el && el !== flow; el = el.parentElement) {
+    pageBreakDepth++;
+  }
+  // Rules match breaks by position, so an ignored break keeps its place with no height.
+  const pageBreakHeights = breaks.map((el) => heights[usable.indexOf(el)] ?? 0);
+  return { pageBreakHeights, pageBreakDepth };
+}
+
+const warnedPageBreaks = new WeakSet<Element>();
+
+/** Warns about page breaks that cannot end their page. Each element is reported once. */
+function warnAboutPageBreaks(flow: HTMLElement, contentSelector: string): void {
+  const breaks = new Set<Element>(findPageBreaks(flow, contentSelector));
+  for (const el of Array.from(flow.querySelectorAll(`[${PAGE_BREAK_ATTRIBUTE}]`))) {
+    if (warnedPageBreaks.has(el)) continue;
+    let problem = '';
+    if (!breaks.has(el)) {
+      problem =
+        'is not a direct child of the editor content, so it is ignored. If it should be, ' +
+        'point contentSelector at the element holding the top-level blocks:';
+    } else if (!isPlainBlock(el)) {
+      problem = 'is not a plain block, so it is ignored:';
+    }
+    if (!problem) continue;
+    warnedPageBreaks.add(el);
+    console.warn(`[@platen/engine] A page break ${problem}`, el);
+  }
 }
 
 function warnIfFlowIsIsolated(flow: HTMLElement, contentSelector: string): void {
@@ -232,8 +338,16 @@ export function usePageFlow(options: UsePageFlowOptions): PageFlowState {
         findOversizedSpans(flow, contentSelector, geometry.usableHeight)
       );
 
+      const { pageBreakHeights, pageBreakDepth } = measurePageBreaks(
+        flow,
+        contentSelector,
+        geometry
+      );
+
       setLayout((prev) =>
         prev.pageCount === pageCount &&
+        prev.pageBreakDepth === pageBreakDepth &&
+        sameValues(prev.pageBreakHeights, pageBreakHeights) &&
         prev.segments.length === segments.length &&
         prev.segments.every(
           (segment, index) =>
@@ -242,13 +356,16 @@ export function usePageFlow(options: UsePageFlowOptions): PageFlowState {
             segment.gutter === segments[index].gutter
         )
           ? prev
-          : { pageCount, segments }
+          : { pageCount, segments, pageBreakHeights, pageBreakDepth }
       );
 
       if (isDevelopment) {
         // Checked once layout has settled, after the spacers for this update are in place.
         clearTimeout(squeezeCheck);
-        squeezeCheck = setTimeout(() => warnAboutSqueezedBlocks(flow, segments), 300);
+        squeezeCheck = setTimeout(() => {
+          warnAboutSqueezedBlocks(flow, segments);
+          warnAboutPageBreaks(flow, contentSelector);
+        }, 300);
       }
     };
 
@@ -256,11 +373,44 @@ export function usePageFlow(options: UsePageFlowOptions): PageFlowState {
     const observer = new ResizeObserver(update);
     observer.observe(flow);
 
+    // Space left by one break can absorb a change above it, leaving the flow's total height
+    // the same. While there are breaks, the blocks around them are therefore observed too.
+    const watched = new Set<Element>();
+    const watchBlocks = (): boolean => {
+      const parent = findPageBreaks(flow, contentSelector)[0]?.parentElement;
+      const blocks = new Set<Element>(parent ? Array.from(parent.children) : []);
+      let changed = false;
+      for (const block of Array.from(watched)) {
+        if (blocks.has(block)) continue;
+        watched.delete(block);
+        observer.unobserve(block);
+        changed = true;
+      }
+      for (const block of Array.from(blocks)) {
+        if (watched.has(block)) continue;
+        watched.add(block);
+        observer.observe(block);
+        changed = true;
+      }
+      return changed;
+    };
+    watchBlocks();
+    const mutations = new MutationObserver((records) => {
+      const marked = records.some((record) => record.type === 'attributes');
+      if (watchBlocks() || marked) update();
+    });
+    mutations.observe(flow, {
+      childList: true,
+      subtree: true,
+      attributeFilter: [PAGE_BREAK_ATTRIBUTE],
+    });
+
     return () => {
       observer.disconnect();
+      mutations.disconnect();
       clearTimeout(squeezeCheck);
     };
   }, [flowRef, enabled, geometry, contentSelector, maxPages]);
 
-  return { pageCount: layout.pageCount, segments: layout.segments, geometry };
+  return { ...layout, geometry };
 }

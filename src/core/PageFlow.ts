@@ -79,6 +79,8 @@ export interface SpacerSegment {
  * of the last page so content reaching it is pushed before the page count updates.
  * The parts of a dead zone covered by an oversized unbreakable block are left open: such
  * a block can never fit between two spacers, so it would otherwise be pushed down forever.
+ * A block that starts inside a dead zone is moved to the top of the next page first, so the
+ * zones it covers are worked out from there.
  */
 export function getSpacerSegments(
   pageCount: number,
@@ -86,7 +88,7 @@ export function getSpacerSegments(
   oversizedSpans: FlowSpan[] = []
 ): SpacerSegment[] {
   const count = Math.max(1, pageCount);
-  const spans = [...oversizedSpans].sort((a, b) => a.top - b.top);
+  const spans = oversizedSpans.map((span) => ({ ...span })).sort((a, b) => a.top - b.top);
   const segments: SpacerSegment[] = [];
 
   for (let page = 1; page <= count; page++) {
@@ -96,8 +98,11 @@ export function getSpacerSegments(
 
     for (const span of spans) {
       if (span.bottom <= cursor + 1 || span.top >= zoneBottom - 1) continue;
-      if (span.top > cursor + 1) {
-        segments.push({ top: cursor, height: span.top - cursor, gutter: 0 });
+      if (span.top > zoneTop - 1) {
+        const pageTop = zoneTop + geometry.deadZone;
+        span.bottom += pageTop - span.top;
+        span.top = pageTop;
+        break;
       }
       cursor = Math.max(cursor, span.bottom);
     }
