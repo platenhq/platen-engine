@@ -70,7 +70,22 @@ by the browser in the same frame, before the count updates and the next sheet ap
 A block that cannot flow around a spacer and is taller than a printable area would never
 fit between two spacers, and would be pushed down forever. The hook finds such blocks among
 the content's top-level children and leaves the parts of the dead zones they cover open, so
-the block runs across the gap and pagination resumes after it.
+the block runs across the gap and pagination resumes after it. A block that would start inside a
+dead zone is moved to the top of the next page first.
+
+## Forced page breaks
+
+The host marks its page break element. The engine's own stylesheet gives that element a minimum
+height that fills the rest of its page and ends halfway down the bottom margin. The next line then
+lands in the dead zone, and the ordinary spacer moves it to the next page.
+
+Starting the spacer at the break instead would be simpler, but it does not hold up while typing: as
+soon as content above pushes the break down, the break meets its own spacer and is moved to the next
+page. A break's height, by contrast, never affects its own top. Ending inside the dead zone also
+lets content above move by a line without moving the text below.
+
+A break can absorb a change above it, leaving the total height the same, so while a document has
+breaks the blocks around them are observed as well.
 
 ## Empty lines
 
@@ -88,7 +103,8 @@ happens at 100%, so page breaks are identical at every zoom level.
 | :----------------------------- | :--------------------------------------------------- |
 | `core/Geometry.ts`             | Page size presets and margin defaults                |
 | `core/PageFlow.ts`             | Pure geometry: page count, spacers, sheet offsets    |
-| `hooks/usePageFlow.ts`         | Observes content height, yields page count & spacers |
+| `core/PageBreaks.ts`           | Pure geometry and styles for forced page breaks      |
+| `hooks/usePageFlow.ts`         | Observes content, yields page count, spacers, breaks |
 | `components/PageBreakRail.tsx` | Renders struts and spacers                           |
 | `components/PagedSheet.tsx`    | One decorative sheet with header and footer slots    |
 | `components/PagedDocument.tsx` | Composes sheets, rail, content and zoom              |
@@ -98,8 +114,8 @@ happens at 100%, so page breaks are identical at every zoom level.
 
 Pure geometry is unit tested in Node. Layout behaviour is tested in headless Chromium,
 because only a real layout engine can show where lines land: mid-paragraph breaks, a large
-paste, empty lines, whole and oversized tables, re-render stability, content removal and
-zoom.
+paste, empty lines, whole and oversized tables, forced page breaks under live edits, re-render
+stability, content removal and zoom. Print is tested against real PDFs.
 
 ## History
 
