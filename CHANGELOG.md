@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/platenhq/platen-engine/compare/v0.3.0...v0.4.0) (2026-12-30)
+
+
+### Features
+
+* **page-breaks:** start a new page after a forced page break ([d8256d0](https://github.com/platenhq/platen-engine/commit/d8256d0ab19d7a7204f89e93ae735d9dff40fa45))
+* **page-breaks:** start a new page after a forced page break ([a056b51](https://github.com/platenhq/platen-engine/commit/a056b516abf9e77190ff758d36c4bed5ca9051e3))
+
+
+### Bug Fixes
+
+* **page-flow:** keep oversized blocks from starting between two pages ([1ce22ea](https://github.com/platenhq/platen-engine/commit/1ce22eafb66d48b9473369574b68b6764b5724d2))
+
 ## [0.3.0](https://github.com/platenhq/platen-engine/compare/v0.2.1...v0.3.0) (2026-10-14)
 
 
